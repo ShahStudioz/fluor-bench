@@ -1,5 +1,3 @@
-"""Classical fluorescence microscopy cell segmentation and quantification pipeline."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -29,8 +27,6 @@ _MEASUREMENT_COLUMNS = [
 
 @dataclass
 class SegmentationResult:
-    """Output bundle for classical cell segmentation and intensity quantification."""
-
     instance_mask: np.ndarray
     measurements_df: pd.DataFrame
     bg_subtracted: np.ndarray
@@ -43,16 +39,10 @@ def subtract_background(
     bg_radius: int = 30,
     presmooth_sigma: float = 1.5,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Estimate uneven illumination background with a rolling ball and subtract it.
+    """Rolling-ball background subtraction.
 
-    Pre-smoothing the copy passed to `rolling_ball` (following standard ImageJ/Fiji
-    practice) prevents single-pixel shot-noise minima from dragging the morphological
-    background surface downward while preserving the raw unsmoothed signal for
-    subtraction and downstream intensity quantification.
-
-    Returns:
-        bg_subtracted: float32 background-subtracted image clipped to >= 0.0.
-        estimated_bg: float32 rolling-ball background estimate.
+    Pre-smoothing the rolling-ball input keeps shot-noise minima from dragging the
+    estimated background down while leaving the subtracted image unsmoothed.
     """
     image_f64 = image.astype(np.float64, copy=False)
     if bg_radius > 0:
@@ -70,7 +60,6 @@ def subtract_background(
 
 
 def _compute_threshold(smoothed: np.ndarray, method: str) -> float:
-    """Compute a global foreground threshold using Li or Otsu."""
     method_norm = method.lower()
     if method_norm == "li":
         return float(threshold_li(smoothed))
@@ -80,7 +69,6 @@ def _compute_threshold(smoothed: np.ndarray, method: str) -> float:
 
 
 def _remove_small_components(binary_mask: np.ndarray, min_area_px: int) -> np.ndarray:
-    """Filter out connected foreground components smaller than `min_area_px`."""
     labeled = sk_label(binary_mask, connectivity=2)
     if labeled.max() == 0:
         return np.zeros(binary_mask.shape, dtype=bool)
@@ -92,7 +80,6 @@ def _remove_small_components(binary_mask: np.ndarray, min_area_px: int) -> np.nd
 
 
 def _filter_and_relabel(label_image: np.ndarray, min_area_px: int) -> np.ndarray:
-    """Drop labeled regions smaller than `min_area_px` and relabel sequentially 1..M."""
     if label_image.max() == 0:
         return np.zeros(label_image.shape, dtype=np.int32)
 
@@ -111,7 +98,6 @@ def _measure_instances(
     instance_mask: np.ndarray,
     intensity_image: np.ndarray,
 ) -> pd.DataFrame:
-    """Quantify morphology and fluorescence intensity for each segmented cell."""
     props = regionprops(instance_mask, intensity_image=intensity_image)
     if not props:
         return pd.DataFrame(columns=_MEASUREMENT_COLUMNS)
@@ -142,21 +128,18 @@ def segment_classical(
     min_area_px: int = 25,
     threshold_method: str = "li",
 ) -> SegmentationResult:
-    """Run classical Rolling-Ball + Li/Otsu + distance-transform watershed segmentation."""
+    """Rolling-ball background removal, Li/Otsu thresholding, and distance-transform watershed."""
     method_norm = threshold_method.lower()
     if method_norm not in ("li", "otsu"):
         raise ValueError(
             f"Unsupported threshold_method={threshold_method!r}; expected 'li' or 'otsu'."
         )
 
-    # Step A: Uneven background estimation and subtraction via rolling ball.
     bg_subtracted, _ = subtract_background(image, bg_radius=bg_radius)
 
-    # Step B: Light Gaussian denoising for segmentation only.
     bg_f64 = bg_subtracted.astype(np.float64, copy=False)
     smoothed = gaussian_filter(bg_f64, sigma=smooth_sigma) if smooth_sigma > 0.0 else bg_f64
 
-    # Step C: Thresholding, hole filling, and noise-speck removal.
     if float(smoothed.max()) > float(smoothed.min()):
         threshold = _compute_threshold(smoothed, method=method_norm)
         binary_mask = smoothed > threshold
@@ -166,7 +149,6 @@ def segment_classical(
         threshold = 0.0
         binary_mask = np.zeros(image.shape, dtype=bool)
 
-    # Step D: Distance-transform watershed splitting of touching cells.
     if np.any(binary_mask):
         dist = distance_transform_edt(binary_mask)
         dist_smooth = gaussian_filter(dist, sigma=1.0)
@@ -186,7 +168,6 @@ def segment_classical(
     else:
         instance_mask = np.zeros(image.shape, dtype=np.int32)
 
-    # Step E: Quantitative measurement on unsmoothed background-subtracted image.
     measurements_df = _measure_instances(instance_mask, bg_subtracted)
 
     params: dict[str, Any] = {
@@ -207,7 +188,6 @@ def segment_classical(
 
 
 def _colorize_labels(instance_mask: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Assign each positive instance ID a vivid RGB color on a black background."""
     from matplotlib.colors import hsv_to_rgb
 
     h, w = instance_mask.shape
@@ -242,7 +222,6 @@ if __name__ == "__main__":
     bg_level = 25.0
     read_noise = 4.0
 
-    # Four representative SNR tiers: High (~15-20), Medium (~6-8), Low (~3-4), Very Low (~1.5-2).
     snr_tiers: list[tuple[str, float]] = [
         ("High SNR", 350.0),
         ("Medium SNR", 120.0),
@@ -312,7 +291,7 @@ if __name__ == "__main__":
         fontweight="bold",
     )
 
-    out_path = Path(__file__).resolve().parent.parent / "results" / "day2_classical_preview.png"
+    out_path = Path(__file__).resolve().parent.parent / "results" / "classical_preview.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150)
     plt.close(fig)

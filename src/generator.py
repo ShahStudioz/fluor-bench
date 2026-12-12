@@ -1,5 +1,3 @@
-"""Synthetic fluorescence microscopy image generator with realistic optical physics."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,8 +13,6 @@ _CROSS_4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
 
 @dataclass
 class SyntheticSample:
-    """Output bundle for a generated synthetic fluorescence microscopy frame."""
-
     image: np.ndarray
     clean_signal: np.ndarray
     instance_mask: np.ndarray
@@ -27,8 +23,6 @@ class SyntheticSample:
 
 @dataclass
 class _CellSpec:
-    """Internal geometric and photometric specification for a single cell."""
-
     cy: float
     cx: float
     r_major: float
@@ -50,21 +44,16 @@ def _sample_cell_spec(
     r_major = float(rng.uniform(r_min, r_max))
     aspect = float(rng.uniform(0.65, 1.0))
     r_minor = float(np.clip(r_major * aspect, r_min, r_max))
-    theta = float(rng.uniform(0.0, np.pi))
-    peak_intensity = float(rng.uniform(0.35, 1.25))
-    gamma = float(rng.uniform(0.55, 0.85))
-    harmonics_amp = rng.uniform(-0.06, 0.06, size=3)
-    harmonics_phase = rng.uniform(0.0, 2.0 * np.pi, size=3)
     return _CellSpec(
         cy=cy,
         cx=cx,
         r_major=r_major,
         r_minor=r_minor,
-        theta=theta,
-        peak_intensity=peak_intensity,
-        gamma=gamma,
-        harmonics_amp=harmonics_amp,
-        harmonics_phase=harmonics_phase,
+        theta=float(rng.uniform(0.0, np.pi)),
+        peak_intensity=float(rng.uniform(0.35, 1.25)),
+        gamma=float(rng.uniform(0.55, 0.85)),
+        harmonics_amp=rng.uniform(-0.06, 0.06, size=3),
+        harmonics_phase=rng.uniform(0.0, 2.0 * np.pi, size=3),
     )
 
 
@@ -80,7 +69,6 @@ def _contour_scale(
 
 
 def _boundary_distance_along(cell: _CellSpec, world_angle: float) -> float:
-    """Exact distance from cell center to its boundary along `world_angle`."""
     psi = world_angle - cell.theta
     cos_p = np.cos(psi)
     sin_p = np.sin(psi)
@@ -94,14 +82,6 @@ def _rasterize_cell(
     cell: _CellSpec,
     shape: tuple[int, int],
 ) -> tuple[tuple[slice, slice], np.ndarray, np.ndarray, np.ndarray]:
-    """Rasterize a cell inside its tight bounding box.
-
-    Returns:
-        bbox: (y_slice, x_slice) within the canvas.
-        mask: boolean array of pixels inside the cell.
-        rho: normalized radial coordinate (<= 1 inside mask).
-        intensity: smooth dome fluorescence intensity inside the cell.
-    """
     h, w = shape
     max_r = int(np.ceil(cell.r_major * 1.25)) + 2
     y0 = max(0, int(np.floor(cell.cy)) - max_r)
@@ -122,8 +102,7 @@ def _rasterize_cell(
     v_scaled = v / cell.r_minor
     r_norm = np.hypot(u_scaled, v_scaled)
     phi = np.arctan2(v_scaled, u_scaled)
-    contour = _contour_scale(phi, cell.harmonics_amp, cell.harmonics_phase)
-    rho = r_norm / contour
+    rho = r_norm / _contour_scale(phi, cell.harmonics_amp, cell.harmonics_phase)
 
     mask = rho <= 1.0
     profile = np.zeros_like(rho, dtype=np.float64)
@@ -147,7 +126,7 @@ def _dilate_by_radius(mask: np.ndarray, gap: int) -> np.ndarray:
 
 
 def count_touching_cells(instance_mask: np.ndarray) -> int:
-    """Count how many cells share a 4-connected boundary with at least one other cell."""
+    """Return the number of cells that have a 4-connected neighbor with a different ID."""
     touching_ids: set[int] = set()
     for a, b in (
         (instance_mask[:-1, :], instance_mask[1:, :]),
@@ -168,12 +147,7 @@ def generate_clean_scene(
     rng: np.random.Generator | None = None,
     seed: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
-    """Generate a noise-free synthetic fluorescence cell field and instance ground truth.
-
-    Places elliptical, slightly irregular cells with smooth dome-like intensity profiles.
-    A controlled fraction (~25-35% by default) are positioned as kissing pairs/triples to
-    benchmark cell-splitting algorithms, while preventing heavy overlap or swallowing.
-    """
+    """Generate a noise-free cell signal, int32 instance mask, and per-cell ground truth table."""
     if rng is None:
         rng = np.random.default_rng(seed)
     if n_cells is None:
@@ -184,7 +158,6 @@ def generate_clean_scene(
     instance_mask = np.zeros((h, w), dtype=np.int32)
     best_rho = np.full((h, w), np.inf, dtype=np.float64)
 
-    # Plan touching group sizes (pairs and at most one triple) plus isolated singletons.
     target_touching = int(round(n_cells * touching_fraction))
     target_touching = min(max(target_touching, 0), n_cells)
     if target_touching == 1:
@@ -196,8 +169,7 @@ def generate_clean_scene(
             group_sizes.append(3)
             target_touching -= 3
         group_sizes.extend([2] * (target_touching // 2))
-    n_isolated = n_cells - sum(group_sizes)
-    group_sizes.extend([1] * n_isolated)
+    group_sizes.extend([1] * (n_cells - sum(group_sizes)))
 
     isolation_gap = 4
     max_overlap_ratio = 0.08
@@ -231,9 +203,7 @@ def generate_clean_scene(
             spec.cy = float(rng.uniform(pad, h - 1 - pad))
             spec.cx = float(rng.uniform(pad, w - 1 - pad))
             bbox, mask, rho, intensity = _rasterize_cell(spec, shape)
-            if mask.sum() == 0:
-                continue
-            if np.any(occupied_dilated[bbox] & mask):
+            if mask.sum() == 0 or np.any(occupied_dilated[bbox] & mask):
                 continue
             cid = next_id
             next_id += 1
@@ -260,7 +230,7 @@ def generate_clean_scene(
             angle = float(rng.uniform(0.0, 2.0 * np.pi))
             d_anchor = _boundary_distance_along(anchor, angle)
             d_partner = _boundary_distance_along(partner, angle + np.pi)
-            # Tiny overlap (0.4-1.4 px) yields reliable 4-connected kissing borders.
+            # small overlap keeps the rasterized masks 4-connected without swallowing
             kiss_overlap = float(rng.uniform(0.4, 1.4))
             dist = d_anchor + d_partner - kiss_overlap
 
@@ -271,14 +241,9 @@ def generate_clean_scene(
 
             bbox, mask, rho, intensity = _rasterize_cell(partner, shape)
             partner_area = int(mask.sum())
-            if partner_area == 0:
+            if partner_area == 0 or np.any(other_dilated[bbox] & mask):
                 continue
 
-            # Stay well clear of cells outside this touching group.
-            if np.any(other_dilated[bbox] & mask):
-                continue
-
-            # Verify contact with anchor and strictly bounded overlap with group members.
             local_anchor = anchor_mask[bbox]
             local_group = group_mask[bbox]
             overlap_group = int((local_group & mask).sum())
@@ -289,7 +254,6 @@ def generate_clean_scene(
             if not np.any(dilated_partner & local_anchor):
                 continue
 
-            # Ensure neither cell is swallowed after Voronoi (min-rho) ownership split.
             local_best = best_rho[bbox]
             claimed = mask & (rho < local_best)
             if int(claimed.sum()) < int(0.90 * partner_area):
@@ -303,10 +267,7 @@ def generate_clean_scene(
         return None
 
     for g_size in group_sizes:
-        anchor_placed = _place_anchor(gap=isolation_gap)
-        if anchor_placed is None:
-            # Relax gap slightly if canvas is densely packed.
-            anchor_placed = _place_anchor(gap=2)
+        anchor_placed = _place_anchor(gap=isolation_gap) or _place_anchor(gap=2)
         if anchor_placed is None:
             continue
 
@@ -320,14 +281,12 @@ def generate_clean_scene(
                 gap=isolation_gap,
             )
             if partner_placed is None:
-                # Fallback to placing as an isolated cell so total cell count stays close.
                 fallback = _place_anchor(gap=2)
                 if fallback is not None:
                     group_ids.add(fallback[0])
             else:
                 group_ids.add(partner_placed[0])
 
-    # Build ground-truth table directly from final instance_mask and clean_signal.
     rows: list[dict[str, Any]] = []
     for cid in range(1, next_id):
         ys, xs = np.nonzero(instance_mask == cid)
@@ -365,7 +324,6 @@ def _generate_uneven_background(
     bg_level: float,
     rng: np.random.Generator,
 ) -> np.ndarray:
-    """Create a gentle 2D low-frequency illumination gradient / vignetting field."""
     if bg_level <= 0.0:
         return np.zeros(shape, dtype=np.float64)
 
@@ -397,12 +355,7 @@ def apply_microscopy_physics(
     read_noise: float = 4.0,
     rng: np.random.Generator | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Apply diffraction blur, uneven background, and Poisson-Gaussian camera noise.
-
-    Returns:
-        image: degraded float32 microscopy frame (clipped at >= 0).
-        empirical_snr: measured (mean_cell_intensity - mean_bg) / std_bg.
-    """
+    """Apply PSF blur, uneven background, and Poisson-Gaussian noise. Returns (image, empirical_snr)."""
     if rng is None:
         rng = np.random.default_rng()
 
@@ -438,7 +391,7 @@ def generate_synthetic_sample(
     touching_fraction: float = 0.30,
     radius_range: tuple[float, float] = (6.0, 14.0),
 ) -> SyntheticSample:
-    """Generate a complete synthetic microscopy sample (clean ground truth + noisy image)."""
+    """Generate a synthetic fluorescence image along with its clean ground truth."""
     rng = np.random.default_rng(seed)
     clean_signal, instance_mask, ground_truth_df = generate_clean_scene(
         shape=shape,
@@ -482,7 +435,6 @@ def generate_synthetic_sample(
 
 
 def _colorize_instance_mask(instance_mask: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Map each cell ID to a distinct vivid RGB color on a black background."""
     from matplotlib.colors import hsv_to_rgb
 
     h, w = instance_mask.shape
@@ -572,7 +524,7 @@ if __name__ == "__main__":
         fontweight="bold",
     )
 
-    out_path = Path(__file__).resolve().parent.parent / "results" / "day1_synthetic_preview.png"
+    out_path = Path(__file__).resolve().parent.parent / "results" / "synthetic_preview.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150)
     plt.close(fig)

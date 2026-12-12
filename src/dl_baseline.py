@@ -1,5 +1,3 @@
-"""Pretrained Cellpose deep learning baseline wrapper for fluorescence microscopy."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -15,7 +13,7 @@ from src.classical import (
 
 
 def load_cellpose_model(use_gpu: bool = True) -> Any:
-    """Lazy-load and instantiate a pretrained Cellpose model (Cellpose 4.x compatible)."""
+    """Load pretrained CellposeModel (lazy import so CPU-only runs don't require cellpose)."""
     from cellpose import models
 
     return models.CellposeModel(gpu=use_gpu)
@@ -28,7 +26,7 @@ def segment_cellpose(
     bg_radius: int = 30,
     min_area_px: int = 25,
 ) -> SegmentationResult:
-    """Segment fluorescence cells with Cellpose and quantify intensity identically to classical."""
+    """Run Cellpose inference and measure intensities on rolling-ball subtracted signal."""
     out = model.eval(
         image.astype(np.float32),
         diameter=diameter,

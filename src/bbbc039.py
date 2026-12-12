@@ -1,5 +1,3 @@
-"""Loader and ground-truth decoder for the BBBC039 Hoechst U2OS nuclei benchmark."""
-
 from __future__ import annotations
 
 import shutil
@@ -19,7 +17,6 @@ BBBC039_MASKS_URL = "https://data.broadinstitute.org/bbbc/BBBC039/masks.zip"
 
 
 def _iter_valid_files(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
-    """Return sorted non-hidden files under `root` matching any suffix (case-insensitive)."""
     if not root.exists():
         return []
     suffixes_lower = tuple(s.lower() for s in suffixes)
@@ -35,7 +32,6 @@ def _iter_valid_files(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
 
 
 def _download_and_extract_zip(url: str, dest_dir: Path, subdir_name: str) -> None:
-    """Download a zip archive from `url` and safely extract its files into `dest_dir`."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     zip_path = dest_dir / f"{subdir_name}.zip"
 
@@ -68,7 +64,7 @@ def _download_and_extract_zip(url: str, dest_dir: Path, subdir_name: str) -> Non
 
 
 def download_bbbc039(data_dir: str | Path = "data/bbbc039") -> Path:
-    """Download and extract BBBC039 fluorescence images and masks if not already present."""
+    """Download and extract BBBC039 images and masks if not already cached locally."""
     root = Path(data_dir)
     root.mkdir(parents=True, exist_ok=True)
 
@@ -81,7 +77,7 @@ def download_bbbc039(data_dir: str | Path = "data/bbbc039") -> Path:
 
 
 def decode_bbbc039_mask(mask_path: Path | str) -> np.ndarray:
-    """Decode a BBBC039 PNG mask into a sequential int32 instance mask (0=bg, 1..N=nuclei)."""
+    """Convert a BBBC039 PNG mask (channel 0 encodes touching nuclei) to int32 instance IDs."""
     raw = imread(str(mask_path))
     channel0 = raw[:, :, 0] if raw.ndim == 3 else raw
     return sk_label(channel0, background=0).astype(np.int32)
@@ -91,11 +87,7 @@ def load_bbbc039_subset(
     data_dir: str | Path = "data/bbbc039",
     n_samples: int = 20,
 ) -> list[dict[str, Any]]:
-    """Load an evenly spaced deterministic subset of paired BBBC039 images and ground truth.
-
-    Returns:
-        List of dicts with keys: `name`, `image` (float32), `gt_mask` (int32), `gt_df`.
-    """
+    """Load an evenly spaced subset of paired BBBC039 images, masks, and GT tables."""
     root = Path(data_dir)
     image_map = {p.stem: p for p in _iter_valid_files(root, (".tif", ".tiff"))}
     mask_map = {p.stem: p for p in _iter_valid_files(root, (".png",))}

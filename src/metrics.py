@@ -1,5 +1,3 @@
-"""Instance-segmentation and quantitative measurement metrics for fluorescence microscopy."""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -14,8 +12,6 @@ from scipy.stats import pearsonr
 
 @dataclass
 class EvaluationResult:
-    """Quantitative detection, shape, and measurement evaluation for one frame."""
-
     n_gt: int
     n_pred: int
     tp: int
@@ -33,7 +29,6 @@ class EvaluationResult:
     intensity_pearson_r: float
 
     def to_dict(self) -> dict[str, Any]:
-        """Return metrics as a flat dictionary suitable for DataFrame logging."""
         return asdict(self)
 
 
@@ -41,15 +36,7 @@ def compute_iou_matrix(
     gt_mask: np.ndarray,
     pred_mask: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute exact (N, M) pairwise IoU between ground-truth and predicted instance masks.
-
-    Uses vectorized `np.bincount` over encoded foreground label pairs with no nested loops.
-
-    Returns:
-        iou_matrix: float64 array of shape (N, M).
-        gt_ids: sorted 1D array of unique positive ground-truth cell IDs (length N).
-        pred_ids: sorted 1D array of unique positive predicted cell IDs (length M).
-    """
+    """Compute (N, M) pairwise IoU matrix between two integer instance masks."""
     gt_flat = gt_mask.ravel()
     pred_flat = pred_mask.ravel()
 
@@ -63,7 +50,6 @@ def compute_iou_matrix(
     if n_gt == 0 or n_pred == 0:
         return np.empty((n_gt, n_pred), dtype=np.float64), gt_ids, pred_ids
 
-    # Map arbitrary positive instance IDs to compact 1..N and 1..M indices (0 stays background).
     gt_lut = np.zeros(int(gt_ids[-1]) + 1, dtype=np.int64)
     gt_lut[gt_ids] = np.arange(1, n_gt + 1, dtype=np.int64)
     pred_lut = np.zeros(int(pred_ids[-1]) + 1, dtype=np.int64)
@@ -95,13 +81,10 @@ def evaluate_segmentation(
     photon_budget: float | None = None,
     iou_threshold: float = 0.5,
 ) -> EvaluationResult:
-    """Evaluate predicted instances and cell measurements against ground truth.
+    """Match predicted masks to ground truth via Hungarian assignment and compute metrics.
 
-    Notes on intensity scaling:
-        `generator.py` stores `gt_df["integrated_intensity"]` in unscaled `clean_signal`
-        units, while `classical.py` integrates `bg_subtracted` in photon-count units
-        (scaled by `photon_budget`). Pass `photon_budget` to align units before computing
-        relative integrated intensity error.
+    Pass `photon_budget` for synthetic frames to scale `gt_df["integrated_intensity"]`
+    into photon-count units matching `pred_df`.
     """
     iou_matrix, gt_ids, pred_ids = compute_iou_matrix(gt_mask, pred_mask)
     n_gt = int(gt_ids.size)
@@ -202,7 +185,6 @@ def _plot_sweep_metrics(
     n_seeds: int,
     n_cells: int,
 ) -> None:
-    """Save a publication-clean 2x2 summary figure of classical segmentation vs. SNR."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -230,7 +212,12 @@ def _plot_sweep_metrics(
 
     snr = stats["snr_mean"].to_numpy(dtype=np.float64)
 
-    def _band(mean: np.ndarray, std: np.ndarray, lo: float = 0.0, hi: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def _band(
+        mean: np.ndarray,
+        std: np.ndarray,
+        lo: float = 0.0,
+        hi: float | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
         std_clean = np.nan_to_num(std, nan=0.0)
         lower = np.maximum(mean - std_clean, lo)
         upper = mean + std_clean if hi is None else np.minimum(mean + std_clean, hi)
@@ -244,7 +231,6 @@ def _plot_sweep_metrics(
     c_teal = "#1b9e77"
     c_crimson = "#c0392b"
 
-    # Panel 1: Detection Accuracy vs. SNR (F1@0.5 and F1@0.75)
     ax = axes[0, 0]
     f1_m, f1_s = stats["f1_mean"].to_numpy(), stats["f1_std"].to_numpy()
     f175_m, f175_s = stats["f1_75_mean"].to_numpy(), stats["f1_75_std"].to_numpy()
@@ -259,7 +245,6 @@ def _plot_sweep_metrics(
     ax.set_ylim(-0.03, 1.05)
     ax.legend(frameon=False, loc="lower right")
 
-    # Panel 2: Shape Quality vs. SNR (Mean Matched IoU)
     ax = axes[0, 1]
     iou_m, iou_s = stats["iou_mean"].to_numpy(), stats["iou_std"].to_numpy()
     lo, hi = _band(iou_m, iou_s, lo=0.0, hi=1.0)
@@ -270,7 +255,6 @@ def _plot_sweep_metrics(
     ax.set_ylim(-0.03, 1.05)
     ax.legend(frameon=False, loc="lower right")
 
-    # Panel 3: Why Raw Counts Mislead (|Pred - True| vs. FP + FN)
     ax = axes[1, 0]
     cnt_m, cnt_s = stats["abs_cnt_mean"].to_numpy(), stats["abs_cnt_std"].to_numpy()
     err_m, err_s = stats["tot_err_mean"].to_numpy(), stats["tot_err_std"].to_numpy()
@@ -285,7 +269,6 @@ def _plot_sweep_metrics(
     ax.set_ylim(bottom=0.0)
     ax.legend(frameon=False, loc="upper right")
 
-    # Panel 4: Quantitative Measurement Error vs. SNR (% Area and % Intensity Error)
     ax = axes[1, 1]
     area_m = stats["area_err_mean"].to_numpy() * 100.0
     area_s = stats["area_err_std"].to_numpy() * 100.0
@@ -302,7 +285,6 @@ def _plot_sweep_metrics(
     ax.set_ylim(bottom=0.0)
     ax.legend(frameon=False, loc="upper right")
 
-    # Consistent log-SNR x-axis styling across all 4 panels (low SNR -> high SNR).
     use_log = bool(np.all(snr > 0.0))
     tick_vals = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
     for ax in axes.ravel():
@@ -362,7 +344,7 @@ if __name__ == "__main__":
     results_df = pd.DataFrame(rows)
     project_root = Path(__file__).resolve().parent.parent
     csv_path = project_root / "results" / "classical_sweep.csv"
-    fig_path = project_root / "results" / "day3_classical_metrics.png"
+    fig_path = project_root / "results" / "classical_metrics.png"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     results_df.to_csv(csv_path, index=False)
 
